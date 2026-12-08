@@ -16,6 +16,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 <a name="-english"></a>
 ## 🌐 English
 
+## [v1.1.9] - 2026-12-08
+
+### 🩹 Fixes & SNMP v3 / Multi-OID Telemetry Suite
+
+#### 📡 SNMP v2c & SNMP v3 (USM) Support
+- **Full SNMP v3 Authentication & Privacy**: Upgraded `CheckSNMP` in Go (`gosnmp`) to support `SNMP v3` alongside `v2c`, including security levels (`noAuthNoPriv`, `authNoPriv`, `authPriv`), authentication protocols (`MD5`, `SHA`, `SHA256`, `SHA512`), privacy encryption (`DES`, `AES`, `AES192`, `AES256`), and optional `Context Name`.
+- **Backward-Compatible Database Auto-Migration**: Added optional SNMP v3 columns (`snmp_version`, `snmp_user`, `snmp_sec_level`, `snmp_auth_proto`, `snmp_auth_pass`, `snmp_priv_proto`, `snmp_priv_pass`, `snmp_context`) and `snmp_oids` (`JSONB`) on `monitors`, plus `metrics_json` (`JSONB`) on `monitor_history`.
+
+#### 📊 Multi-OID Monitoring & Real-Value Telemetry Charts
+- **Multiple OIDs per Monitor**: Operators can now poll multiple OIDs simultaneously in a single SNMP monitor (with custom label, unit, and per-OID alert threshold), plus a 1-click **FortiGate (`FORTINET-FORTIGATE-MIB`)** preset (`CPU %`, `RAM %`, `Active Sessions`) and live multi-OID test output.
+- **Interactive Multi-Series SNMP Chart**: Updated `LatencyChart.tsx` to default to **SNMP Metrics** mode for SNMP endpoints, plotting actual extracted OID values over time with per-metric colors, clickable legend toggles, TimescaleDB `time_bucket_gapfill` aggregation, live value chips in `MonitorCard.tsx`, and a quick toggle back to Latency (`ms`).
+
 ## [v1.1.8] - 2026-11-24
 
 ### 🩹 Fixes & Dashboard Tags / Notification Timestamp Enhancements
@@ -262,6 +274,18 @@ Foundational release of the enterprise network observability, real-time telemetr
 
 <a name="-español"></a>
 ## 🇪🇸 Español
+
+## [v1.1.9] - 2026-12-08
+
+### 🩹 Correcciones y Suite de Telemetría SNMP v3 / Multi-OID
+
+#### 📡 Soporte Completo para SNMP v2c y SNMP v3 (USM)
+- **Autenticación y Cifrado SNMP v3**: Se actualizó `CheckSNMP` en Go (`gosnmp`) para soportar `SNMP v3` manteniendo 100% compatibilidad con `v2c`, incluyendo niveles de seguridad (`noAuthNoPriv`, `authNoPriv`, `authPriv`), protocolos Auth (`MD5`, `SHA`, `SHA256`, `SHA512`), cifrado Priv (`DES`, `AES`, `AES192`, `AES256`) y `Context Name` opcional.
+- **Migración Automática Retrocompatible**: Se incorporaron columnas opcionales SNMP v3 y `snmp_oids` (`JSONB`) en `monitors`, así como `metrics_json` (`JSONB`) en `monitor_history` mediante `AutoMigrate`.
+
+#### 📊 Múltiples OIDs por Monitor y Gráfica de Valores Reales
+- **Constructor Multi-OID y Preset FortiGate**: Permite consultar múltiples OIDs dentro de un mismo monitor SNMP (con etiqueta, unidad y umbral de alerta individual), incluyendo un botón rápido **`+ Preset FortiGate`** (`FORTINET-FORTIGATE-MIB`: `CPU %`, `RAM %`, `Sesiones`) y prueba de conexión en vivo con los valores extraídos de cada OID.
+- **Gráfica Multi-Serie de Telemetría SNMP**: Se actualizó `LatencyChart.tsx` para abrir por defecto en modo **`Métricas SNMP`** mostrando las curvas de valores reales extraídos por OID con colores diferenciados, leyendas clicables para mostrar/ocultar series, agregación TimescaleDB `time_bucket_gapfill`, barra de valores en vivo en `MonitorCard.tsx` y conmutador rápido hacia `Latencia (ms)`.
 
 ## [v1.1.8] - 2026-11-24
 

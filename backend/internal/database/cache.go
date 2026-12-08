@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"time"
@@ -68,6 +69,30 @@ func (c *Cache) GetStatus(ctx context.Context, monitorID int) (status string, la
 	}
 
 	return s, latencyMs, msg, mVal
+}
+
+// SetMetrics caches the latest multi-OID telemetry map for a monitor.
+func (c *Cache) SetMetrics(ctx context.Context, monitorID int, metrics map[string]float64) {
+	if len(metrics) == 0 {
+		c.client.Del(ctx, fmt.Sprintf("m:%d:metrics", monitorID))
+		return
+	}
+	if b, err := json.Marshal(metrics); err == nil {
+		c.client.Set(ctx, fmt.Sprintf("m:%d:metrics", monitorID), string(b), statusTTL)
+	}
+}
+
+// GetMetrics retrieves the latest cached multi-OID telemetry map for a monitor.
+func (c *Cache) GetMetrics(ctx context.Context, monitorID int) map[string]float64 {
+	raw, err := c.client.Get(ctx, fmt.Sprintf("m:%d:metrics", monitorID)).Result()
+	if err != nil || raw == "" {
+		return nil
+	}
+	var out map[string]float64
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // IncFails increments the consecutive failure counter and returns the new value.

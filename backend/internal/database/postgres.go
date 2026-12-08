@@ -3,6 +3,7 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"time"
@@ -45,6 +46,50 @@ func nullStr(s string) interface{} {
 		return nil
 	}
 	return s
+}
+
+func marshalSnmpOIDs(oids []models.SnmpOIDMetric) interface{} {
+	if len(oids) == 0 {
+		return nil
+	}
+	b, err := json.Marshal(oids)
+	if err != nil {
+		return nil
+	}
+	return string(b)
+}
+
+func unmarshalSnmpOIDs(raw []byte) []models.SnmpOIDMetric {
+	if len(raw) == 0 {
+		return nil
+	}
+	var out []models.SnmpOIDMetric
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil
+	}
+	return out
+}
+
+func marshalMetricsJSON(metrics map[string]float64) interface{} {
+	if len(metrics) == 0 {
+		return nil
+	}
+	b, err := json.Marshal(metrics)
+	if err != nil {
+		return nil
+	}
+	return string(b)
+}
+
+func unmarshalMetricsJSON(raw []byte) map[string]float64 {
+	if len(raw) == 0 {
+		return nil
+	}
+	var out map[string]float64
+	if err := json.Unmarshal(raw, &out); err != nil || len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 
@@ -134,17 +179,23 @@ func (db *DB) ListGroups(ctx context.Context) ([]models.MonitorGroup, error) {
 	// Load monitors for all groups.
 	monIdx := map[int][2]int{} // monitorID -> [groupIndex, monitorIndex]
 	monRows, err := db.pool.Query(ctx, `
-		SELECT id, group_id, name, type, target, port, interval_seconds, timeout_seconds, retries, snmp_community, snmp_oid, ssl_expiration_days, push_token, cpu_threshold, ram_threshold, disk_threshold, value_threshold, is_active, is_maintenance, created_at, updated_at
+		SELECT id, group_id, name, type, target, port, interval_seconds, timeout_seconds, retries,
+		       snmp_community, snmp_oid, snmp_version, snmp_user, snmp_sec_level, snmp_auth_proto, snmp_auth_pass, snmp_priv_proto, snmp_priv_pass, snmp_context, snmp_oids,
+		       ssl_expiration_days, push_token, cpu_threshold, ram_threshold, disk_threshold, value_threshold, is_active, is_maintenance, created_at, updated_at
 		FROM monitors ORDER BY created_at ASC, id ASC`)
 	if err == nil {
 		defer monRows.Close()
 		for monRows.Next() {
 			var m models.Monitor
+			var snmpOIDsRaw []byte
 			if err2 := monRows.Scan(
 				&m.ID, &m.GroupID, &m.Name, &m.Type, &m.Target,
 				&m.Port, &m.IntervalSeconds, &m.TimeoutSeconds,
-				&m.Retries, &m.SnmpCommunity, &m.SnmpOID, &m.SslExpirationDays, &m.PushToken, &m.CpuThreshold, &m.RamThreshold, &m.DiskThreshold, &m.ValueThreshold, &m.IsActive, &m.IsMaintenance, &m.CreatedAt, &m.UpdatedAt,
+				&m.Retries, &m.SnmpCommunity, &m.SnmpOID,
+				&m.SnmpVersion, &m.SnmpUser, &m.SnmpSecLevel, &m.SnmpAuthProto, &m.SnmpAuthPass, &m.SnmpPrivProto, &m.SnmpPrivPass, &m.SnmpContext, &snmpOIDsRaw,
+				&m.SslExpirationDays, &m.PushToken, &m.CpuThreshold, &m.RamThreshold, &m.DiskThreshold, &m.ValueThreshold, &m.IsActive, &m.IsMaintenance, &m.CreatedAt, &m.UpdatedAt,
 			); err2 == nil {
+				m.SnmpOIDs = unmarshalSnmpOIDs(snmpOIDsRaw)
 				if !m.IsActive {
 					m.IsMaintenance = false
 					m.CurrentStatus = models.StatusPAUSED
@@ -166,8 +217,8 @@ func (db *DB) ListGroups(ctx context.Context) ([]models.MonitorGroup, error) {
 
 	// Fetch recent history (last 60 points) for all monitors
 	histRows, err := db.pool.Query(ctx, `
-		SELECT time, monitor_id, status, latency_ms FROM (
-			SELECT time, monitor_id, status, latency_ms,
+		SELECT time, monitor_id, status, latency_ms, metric_value, metrics_json FROM (
+			SELECT time, monitor_id, status, latency_ms, metric_value, metrics_json,
 				   row_number() OVER(PARTITION BY monitor_id ORDER BY time DESC) as rn
 			FROM monitor_history
 			WHERE time >= NOW() - INTERVAL '3 hours'
@@ -178,7 +229,9 @@ func (db *DB) ListGroups(ctx context.Context) ([]models.MonitorGroup, error) {
 		for histRows.Next() {
 			var p models.HistoryPoint
 			var mid int
-			if err2 := histRows.Scan(&p.Time, &mid, &p.Status, &p.LatencyMs); err2 == nil {
+			var metricsRaw []byte
+			if err2 := histRows.Scan(&p.Time, &mid, &p.Status, &p.LatencyMs, &p.MetricValue, &metricsRaw); err2 == nil {
+				p.Metrics = unmarshalMetricsJSON(metricsRaw)
 				if loc, ok := monIdx[mid]; ok {
 					groups[loc[0]].Monitors[loc[1]].RecentHistory = append(groups[loc[0]].Monitors[loc[1]].RecentHistory, p)
 				}
@@ -271,7 +324,9 @@ func (db *DB) DeleteGroup(ctx context.Context, id int) error {
 // ListAllActiveMonitors returns every active monitor (used by the polling engine).
 func (db *DB) ListAllActiveMonitors(ctx context.Context) ([]models.Monitor, error) {
 	rows, err := db.pool.Query(ctx,
-		`SELECT id, group_id, name, type, target, port, interval_seconds, timeout_seconds, retries, snmp_community, snmp_oid, ssl_expiration_days, push_token, cpu_threshold, ram_threshold, disk_threshold, value_threshold, is_active, is_maintenance, created_at, updated_at
+		`SELECT id, group_id, name, type, target, port, interval_seconds, timeout_seconds, retries,
+		        snmp_community, snmp_oid, snmp_version, snmp_user, snmp_sec_level, snmp_auth_proto, snmp_auth_pass, snmp_priv_proto, snmp_priv_pass, snmp_context, snmp_oids,
+		        ssl_expiration_days, push_token, cpu_threshold, ram_threshold, disk_threshold, value_threshold, is_active, is_maintenance, created_at, updated_at
 		 FROM monitors WHERE is_active=true`)
 	if err != nil {
 		return nil, err
@@ -280,11 +335,15 @@ func (db *DB) ListAllActiveMonitors(ctx context.Context) ([]models.Monitor, erro
 	var list []models.Monitor
 	for rows.Next() {
 		var m models.Monitor
+		var snmpOIDsRaw []byte
 		if err := rows.Scan(
 			&m.ID, &m.GroupID, &m.Name, &m.Type, &m.Target,
 			&m.Port, &m.IntervalSeconds, &m.TimeoutSeconds,
-			&m.Retries, &m.SnmpCommunity, &m.SnmpOID, &m.SslExpirationDays, &m.PushToken, &m.CpuThreshold, &m.RamThreshold, &m.DiskThreshold, &m.ValueThreshold, &m.IsActive, &m.IsMaintenance, &m.CreatedAt, &m.UpdatedAt,
+			&m.Retries, &m.SnmpCommunity, &m.SnmpOID,
+			&m.SnmpVersion, &m.SnmpUser, &m.SnmpSecLevel, &m.SnmpAuthProto, &m.SnmpAuthPass, &m.SnmpPrivProto, &m.SnmpPrivPass, &m.SnmpContext, &snmpOIDsRaw,
+			&m.SslExpirationDays, &m.PushToken, &m.CpuThreshold, &m.RamThreshold, &m.DiskThreshold, &m.ValueThreshold, &m.IsActive, &m.IsMaintenance, &m.CreatedAt, &m.UpdatedAt,
 		); err == nil {
+			m.SnmpOIDs = unmarshalSnmpOIDs(snmpOIDsRaw)
 			list = append(list, m)
 		}
 	}
@@ -294,21 +353,29 @@ func (db *DB) ListAllActiveMonitors(ctx context.Context) ([]models.Monitor, erro
 // GetMonitor returns a single monitor by ID.
 func (db *DB) GetMonitor(ctx context.Context, id int) (models.Monitor, error) {
 	var m models.Monitor
+	var snmpOIDsRaw []byte
 	err := db.pool.QueryRow(ctx,
-		`SELECT id, group_id, name, type, target, port, interval_seconds, timeout_seconds, retries, snmp_community, snmp_oid, ssl_expiration_days, push_token, cpu_threshold, ram_threshold, disk_threshold, value_threshold, is_active, is_maintenance, created_at, updated_at
+		`SELECT id, group_id, name, type, target, port, interval_seconds, timeout_seconds, retries,
+		        snmp_community, snmp_oid, snmp_version, snmp_user, snmp_sec_level, snmp_auth_proto, snmp_auth_pass, snmp_priv_proto, snmp_priv_pass, snmp_context, snmp_oids,
+		        ssl_expiration_days, push_token, cpu_threshold, ram_threshold, disk_threshold, value_threshold, is_active, is_maintenance, created_at, updated_at
 		 FROM monitors WHERE id=$1`, id,
 	).Scan(
 		&m.ID, &m.GroupID, &m.Name, &m.Type, &m.Target,
 		&m.Port, &m.IntervalSeconds, &m.TimeoutSeconds,
-		&m.Retries, &m.SnmpCommunity, &m.SnmpOID, &m.SslExpirationDays, &m.PushToken, &m.CpuThreshold, &m.RamThreshold, &m.DiskThreshold, &m.ValueThreshold, &m.IsActive, &m.IsMaintenance, &m.CreatedAt, &m.UpdatedAt,
+		&m.Retries, &m.SnmpCommunity, &m.SnmpOID,
+		&m.SnmpVersion, &m.SnmpUser, &m.SnmpSecLevel, &m.SnmpAuthProto, &m.SnmpAuthPass, &m.SnmpPrivProto, &m.SnmpPrivPass, &m.SnmpContext, &snmpOIDsRaw,
+		&m.SslExpirationDays, &m.PushToken, &m.CpuThreshold, &m.RamThreshold, &m.DiskThreshold, &m.ValueThreshold, &m.IsActive, &m.IsMaintenance, &m.CreatedAt, &m.UpdatedAt,
 	)
+	m.SnmpOIDs = unmarshalSnmpOIDs(snmpOIDsRaw)
 	return m, err
 }
 
 // GetMonitorsByGroup returns all monitors that belong to a specific group.
 func (db *DB) GetMonitorsByGroup(ctx context.Context, groupID int) ([]models.Monitor, error) {
 	rows, err := db.pool.Query(ctx,
-		`SELECT id, group_id, name, type, target, port, interval_seconds, timeout_seconds, retries, snmp_community, snmp_oid, ssl_expiration_days, push_token, cpu_threshold, ram_threshold, disk_threshold, value_threshold, is_active, is_maintenance, created_at, updated_at
+		`SELECT id, group_id, name, type, target, port, interval_seconds, timeout_seconds, retries,
+		        snmp_community, snmp_oid, snmp_version, snmp_user, snmp_sec_level, snmp_auth_proto, snmp_auth_pass, snmp_priv_proto, snmp_priv_pass, snmp_context, snmp_oids,
+		        ssl_expiration_days, push_token, cpu_threshold, ram_threshold, disk_threshold, value_threshold, is_active, is_maintenance, created_at, updated_at
 		 FROM monitors WHERE group_id=$1`, groupID)
 	if err != nil {
 		return nil, err
@@ -317,11 +384,15 @@ func (db *DB) GetMonitorsByGroup(ctx context.Context, groupID int) ([]models.Mon
 	var list []models.Monitor
 	for rows.Next() {
 		var m models.Monitor
+		var snmpOIDsRaw []byte
 		if err := rows.Scan(
 			&m.ID, &m.GroupID, &m.Name, &m.Type, &m.Target,
 			&m.Port, &m.IntervalSeconds, &m.TimeoutSeconds,
-			&m.Retries, &m.SnmpCommunity, &m.SnmpOID, &m.SslExpirationDays, &m.PushToken, &m.CpuThreshold, &m.RamThreshold, &m.DiskThreshold, &m.ValueThreshold, &m.IsActive, &m.IsMaintenance, &m.CreatedAt, &m.UpdatedAt,
+			&m.Retries, &m.SnmpCommunity, &m.SnmpOID,
+			&m.SnmpVersion, &m.SnmpUser, &m.SnmpSecLevel, &m.SnmpAuthProto, &m.SnmpAuthPass, &m.SnmpPrivProto, &m.SnmpPrivPass, &m.SnmpContext, &snmpOIDsRaw,
+			&m.SslExpirationDays, &m.PushToken, &m.CpuThreshold, &m.RamThreshold, &m.DiskThreshold, &m.ValueThreshold, &m.IsActive, &m.IsMaintenance, &m.CreatedAt, &m.UpdatedAt,
 		); err == nil {
+			m.SnmpOIDs = unmarshalSnmpOIDs(snmpOIDsRaw)
 			list = append(list, m)
 		}
 	}
@@ -331,19 +402,31 @@ func (db *DB) GetMonitorsByGroup(ctx context.Context, groupID int) ([]models.Mon
 // CreateMonitor inserts a new monitor endpoint.
 func (db *DB) CreateMonitor(ctx context.Context, m models.Monitor) (models.Monitor, error) {
 	var created models.Monitor
+	var snmpOIDsRaw []byte
 	err := db.pool.QueryRow(ctx,
-		`INSERT INTO monitors (group_id, name, type, target, port, interval_seconds, timeout_seconds, retries, snmp_community, snmp_oid, ssl_expiration_days, cpu_threshold, ram_threshold, disk_threshold, value_threshold)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-		 RETURNING id, group_id, name, type, target, port, interval_seconds, timeout_seconds, retries, snmp_community, snmp_oid, ssl_expiration_days, push_token, cpu_threshold, ram_threshold, disk_threshold, value_threshold, is_active, is_maintenance, created_at, updated_at`,
-		m.GroupID, m.Name, m.Type, m.Target, m.Port, m.IntervalSeconds, m.TimeoutSeconds, m.Retries, m.SnmpCommunity, m.SnmpOID, m.SslExpirationDays, m.CpuThreshold, m.RamThreshold, m.DiskThreshold, m.ValueThreshold,
+		`INSERT INTO monitors (
+			group_id, name, type, target, port, interval_seconds, timeout_seconds, retries,
+			snmp_community, snmp_oid, snmp_version, snmp_user, snmp_sec_level, snmp_auth_proto, snmp_auth_pass, snmp_priv_proto, snmp_priv_pass, snmp_context, snmp_oids,
+			ssl_expiration_days, cpu_threshold, ram_threshold, disk_threshold, value_threshold
+		 )
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+		 RETURNING id, group_id, name, type, target, port, interval_seconds, timeout_seconds, retries,
+		           snmp_community, snmp_oid, snmp_version, snmp_user, snmp_sec_level, snmp_auth_proto, snmp_auth_pass, snmp_priv_proto, snmp_priv_pass, snmp_context, snmp_oids,
+		           ssl_expiration_days, push_token, cpu_threshold, ram_threshold, disk_threshold, value_threshold, is_active, is_maintenance, created_at, updated_at`,
+		m.GroupID, m.Name, m.Type, m.Target, m.Port, m.IntervalSeconds, m.TimeoutSeconds, m.Retries,
+		m.SnmpCommunity, m.SnmpOID, m.SnmpVersion, m.SnmpUser, m.SnmpSecLevel, m.SnmpAuthProto, m.SnmpAuthPass, m.SnmpPrivProto, m.SnmpPrivPass, m.SnmpContext, marshalSnmpOIDs(m.SnmpOIDs),
+		m.SslExpirationDays, m.CpuThreshold, m.RamThreshold, m.DiskThreshold, m.ValueThreshold,
 	).Scan(
 		&created.ID, &created.GroupID, &created.Name, &created.Type, &created.Target,
 		&created.Port, &created.IntervalSeconds, &created.TimeoutSeconds,
-		&created.Retries, &created.SnmpCommunity, &created.SnmpOID, &created.SslExpirationDays, &created.PushToken, &created.CpuThreshold, &created.RamThreshold, &created.DiskThreshold, &created.ValueThreshold, &created.IsActive, &created.IsMaintenance, &created.CreatedAt, &created.UpdatedAt,
+		&created.Retries, &created.SnmpCommunity, &created.SnmpOID,
+		&created.SnmpVersion, &created.SnmpUser, &created.SnmpSecLevel, &created.SnmpAuthProto, &created.SnmpAuthPass, &created.SnmpPrivProto, &created.SnmpPrivPass, &created.SnmpContext, &snmpOIDsRaw,
+		&created.SslExpirationDays, &created.PushToken, &created.CpuThreshold, &created.RamThreshold, &created.DiskThreshold, &created.ValueThreshold, &created.IsActive, &created.IsMaintenance, &created.CreatedAt, &created.UpdatedAt,
 	)
 	if err != nil {
 		return created, fmt.Errorf("create monitor: %w", err)
 	}
+	created.SnmpOIDs = unmarshalSnmpOIDs(snmpOIDsRaw)
 	created.CurrentStatus = models.StatusUNKNOWN
 	return created, nil
 }
@@ -352,8 +435,12 @@ func (db *DB) CreateMonitor(ctx context.Context, m models.Monitor) (models.Monit
 func (db *DB) UpdateMonitor(ctx context.Context, id int, m models.Monitor) error {
 	_, err := db.pool.Exec(ctx,
 		`UPDATE monitors SET name=$1, type=$2, target=$3, port=$4,
-		  interval_seconds=$5, retries=$6, snmp_community=$7, snmp_oid=$8, ssl_expiration_days=$9, cpu_threshold=$10, ram_threshold=$11, disk_threshold=$12, value_threshold=$13, updated_at=NOW() WHERE id=$14`,
-		m.Name, m.Type, m.Target, m.Port, m.IntervalSeconds, m.Retries, m.SnmpCommunity, m.SnmpOID, m.SslExpirationDays, m.CpuThreshold, m.RamThreshold, m.DiskThreshold, m.ValueThreshold, id,
+		  interval_seconds=$5, retries=$6, snmp_community=$7, snmp_oid=$8,
+		  snmp_version=$9, snmp_user=$10, snmp_sec_level=$11, snmp_auth_proto=$12, snmp_auth_pass=$13, snmp_priv_proto=$14, snmp_priv_pass=$15, snmp_context=$16, snmp_oids=$17,
+		  ssl_expiration_days=$18, cpu_threshold=$19, ram_threshold=$20, disk_threshold=$21, value_threshold=$22, updated_at=NOW() WHERE id=$23`,
+		m.Name, m.Type, m.Target, m.Port, m.IntervalSeconds, m.Retries, m.SnmpCommunity, m.SnmpOID,
+		m.SnmpVersion, m.SnmpUser, m.SnmpSecLevel, m.SnmpAuthProto, m.SnmpAuthPass, m.SnmpPrivProto, m.SnmpPrivPass, m.SnmpContext, marshalSnmpOIDs(m.SnmpOIDs),
+		m.SslExpirationDays, m.CpuThreshold, m.RamThreshold, m.DiskThreshold, m.ValueThreshold, id,
 	)
 	return err
 }
@@ -892,9 +979,9 @@ func (db *DB) GetSlaReportData(ctx context.Context, startTime, endTime time.Time
 // SaveCheckResult persists a single polling result to the time-series table.
 func (db *DB) SaveCheckResult(ctx context.Context, r models.CheckResult) error {
 	_, err := db.pool.Exec(ctx,
-		`INSERT INTO monitor_history (time, monitor_id, status, latency_ms, error_msg, metric_cpu, metric_ram, metric_disk, metric_value)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		r.CheckedAt, r.MonitorID, string(r.Status), r.LatencyMs, nullStr(r.ErrorMsg), r.MetricCpu, r.MetricRam, r.MetricDisk, r.MetricValue,
+		`INSERT INTO monitor_history (time, monitor_id, status, latency_ms, error_msg, metric_cpu, metric_ram, metric_disk, metric_value, metrics_json)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+		r.CheckedAt, r.MonitorID, string(r.Status), r.LatencyMs, nullStr(r.ErrorMsg), r.MetricCpu, r.MetricRam, r.MetricDisk, r.MetricValue, marshalMetricsJSON(r.Metrics),
 	)
 	return err
 }
@@ -907,7 +994,7 @@ func (db *DB) SaveCheckResultsBulk(ctx context.Context, results []models.CheckRe
 	_, err := db.pool.CopyFrom(
 		ctx,
 		pgx.Identifier{"monitor_history"},
-		[]string{"time", "monitor_id", "status", "latency_ms", "error_msg", "metric_cpu", "metric_ram", "metric_disk", "metric_value"},
+		[]string{"time", "monitor_id", "status", "latency_ms", "error_msg", "metric_cpu", "metric_ram", "metric_disk", "metric_value", "metrics_json"},
 		pgx.CopyFromSlice(len(results), func(i int) ([]any, error) {
 			return []any{
 				results[i].CheckedAt,
@@ -919,6 +1006,7 @@ func (db *DB) SaveCheckResultsBulk(ctx context.Context, results []models.CheckRe
 				results[i].MetricRam,
 				results[i].MetricDisk,
 				results[i].MetricValue,
+				marshalMetricsJSON(results[i].Metrics),
 			}, nil
 		}),
 	)
@@ -966,7 +1054,9 @@ func (db *DB) GetHistory(ctx context.Context, monitorID int, rangeStr string) ([
 				END,
 				'UNKNOWN'
 			) AS status,
-			COALESCE(AVG(latency_ms)::int, 0) AS latency_ms
+			COALESCE(AVG(latency_ms)::int, 0) AS latency_ms,
+			AVG(metric_value) AS metric_value,
+			(array_agg(metrics_json ORDER BY time DESC) FILTER (WHERE metrics_json IS NOT NULL))[1] AS metrics_json
 		FROM monitor_history
 		WHERE monitor_id = $3 AND time >= NOW() - $2::interval AND time <= NOW()
 		GROUP BY bucket
@@ -983,7 +1073,9 @@ func (db *DB) GetHistory(ctx context.Context, monitorID int, rangeStr string) ([
 	var points []models.HistoryPoint
 	for rows.Next() {
 		var p models.HistoryPoint
-		if err := rows.Scan(&p.Time, &p.Status, &p.LatencyMs); err == nil {
+		var metricsRaw []byte
+		if err := rows.Scan(&p.Time, &p.Status, &p.LatencyMs, &p.MetricValue, &metricsRaw); err == nil {
+			p.Metrics = unmarshalMetricsJSON(metricsRaw)
 			points = append(points, p)
 		}
 	}
@@ -1114,6 +1206,15 @@ func (db *DB) AutoMigrate(ctx context.Context) error {
 		`ALTER TABLE monitors ADD COLUMN IF NOT EXISTS value_threshold INTEGER;`,
 		`ALTER TABLE monitors ADD COLUMN IF NOT EXISTS snmp_community VARCHAR(100);`,
 		`ALTER TABLE monitors ADD COLUMN IF NOT EXISTS snmp_oid VARCHAR(255);`,
+		`ALTER TABLE monitors ADD COLUMN IF NOT EXISTS snmp_version VARCHAR(10) DEFAULT 'v2c';`,
+		`ALTER TABLE monitors ADD COLUMN IF NOT EXISTS snmp_user VARCHAR(100);`,
+		`ALTER TABLE monitors ADD COLUMN IF NOT EXISTS snmp_sec_level VARCHAR(20);`,
+		`ALTER TABLE monitors ADD COLUMN IF NOT EXISTS snmp_auth_proto VARCHAR(20);`,
+		`ALTER TABLE monitors ADD COLUMN IF NOT EXISTS snmp_auth_pass VARCHAR(255);`,
+		`ALTER TABLE monitors ADD COLUMN IF NOT EXISTS snmp_priv_proto VARCHAR(20);`,
+		`ALTER TABLE monitors ADD COLUMN IF NOT EXISTS snmp_priv_pass VARCHAR(255);`,
+		`ALTER TABLE monitors ADD COLUMN IF NOT EXISTS snmp_context VARCHAR(100);`,
+		`ALTER TABLE monitors ADD COLUMN IF NOT EXISTS snmp_oids JSONB;`,
 		`ALTER TABLE monitors ADD COLUMN IF NOT EXISTS is_maintenance BOOLEAN DEFAULT FALSE;`,
 
 		// Key/value store used by GetSettings / UpdateSettings (notifications, maintenance, etc.)
@@ -1140,6 +1241,7 @@ func (db *DB) AutoMigrate(ctx context.Context) error {
 		`ALTER TABLE monitor_history ADD COLUMN IF NOT EXISTS metric_ram DOUBLE PRECISION;`,
 		`ALTER TABLE monitor_history ADD COLUMN IF NOT EXISTS metric_disk DOUBLE PRECISION;`,
 		`ALTER TABLE monitor_history ADD COLUMN IF NOT EXISTS metric_value DOUBLE PRECISION;`,
+		`ALTER TABLE monitor_history ADD COLUMN IF NOT EXISTS metrics_json JSONB;`,
 
 		`SELECT create_hypertable('monitor_history', 'time', if_not_exists => TRUE, migrate_data => TRUE);`,
 		`CREATE INDEX IF NOT EXISTS ix_monitor_history_monitor_id_time ON monitor_history (monitor_id, time DESC);`,

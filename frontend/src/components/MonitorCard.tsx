@@ -1268,10 +1268,44 @@ const MonitorRow = React.memo(function MonitorRow({
             />
           </div>
 
+          {/* Valores SNMP en vivo por OID (si aplica) */}
+          {monitor.type === 'SNMP' && monitor.current_metrics && Object.keys(monitor.current_metrics).length > 0 && (
+            <div style={{
+              display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12,
+              padding: '8px 12px', borderRadius: 8,
+              background: 'var(--color-bg-card)', border: '1px solid var(--color-border)',
+            }}>
+              {Object.entries(monitor.current_metrics).map(([label, val]) => {
+                const def = monitor.snmp_oids?.find(o => (o.label || o.oid) === label)
+                const unit = def?.unit || ''
+                const overThreshold = def?.threshold && def.threshold > 0 && val >= def.threshold
+                return (
+                  <div
+                    key={label}
+                    style={{
+                      display: 'inline-flex', alignItems: 'center', gap: 6,
+                      padding: '3px 10px', borderRadius: 6,
+                      background: overThreshold ? 'rgba(245, 158, 11, 0.14)' : 'var(--color-bg-primary)',
+                      border: `1px solid ${overThreshold ? 'rgba(245, 158, 11, 0.45)' : 'var(--color-border)'}`,
+                      fontFamily: "'JetBrains Mono', monospace", fontSize: 11.5,
+                    }}
+                  >
+                    <span style={{ color: 'var(--color-text-muted)', fontWeight: 600 }}>{label}:</span>
+                    <strong style={{ color: overThreshold ? '#f59e0b' : 'var(--color-text-primary)' }}>
+                      {Number.isInteger(val) ? val.toLocaleString() : val.toFixed(2)}{unit ? ` ${unit}` : ''}
+                    </strong>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+
           {/* Gráfica interactiva con selector Reciente | 3h | 6h | 24h | 7d | 30d */}
           <LatencyChart
             range={histRange}
             data={combinedHistory}
+            monitorType={monitor.type}
+            snmpOids={monitor.snmp_oids}
             onRangeChange={(r) => setHistRange(r)}
           />
         </div>

@@ -314,6 +314,7 @@ func (e *Engine) ProcessResult(ctx context.Context, m models.Monitor, result mod
 
 	// Cache latest status in Redis
 	e.cache.SetStatus(ctx, m.ID, statusStr, result.LatencyMs, result.ErrorMsg, result.MetricValue)
+	e.cache.SetMetrics(ctx, m.ID, result.Metrics)
 
 	// --- ALERTING LOGIC ---
 	if result.Status == models.StatusDOWN || result.Status == models.StatusDEGRADED {

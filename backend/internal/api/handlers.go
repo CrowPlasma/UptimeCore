@@ -159,6 +159,7 @@ func (h *Handlers) ListGroups(c *fiber.Ctx) error {
 				m.CurrentLatency = latency
 				m.CurrentMsg = msg
 				m.CurrentValue = mVal
+				m.CurrentMetrics = h.cache.GetMetrics(c.Context(), m.ID)
 			} else if statusStr == "CHECKING" {
 				m.CurrentStatus = models.StatusUNKNOWN
 				m.CurrentLatency = 0
@@ -246,17 +247,26 @@ func (h *Handlers) DeleteGroup(c *fiber.Ctx) error {
 // CreateMonitor handles POST /api/monitors
 func (h *Handlers) CreateMonitor(c *fiber.Ctx) error {
 	var body struct {
-		GroupID         *int   `json:"group_id"`
-		Name            string `json:"name"`
-		Type            string `json:"type"`
-		Target          string `json:"target"`
-		Port            *int   `json:"port"`
-		IntervalSeconds int    `json:"interval_seconds"`
-		Retries         int    `json:"retries"`
-		SnmpCommunity   *string `json:"snmp_community"`
-		SnmpOID         *string `json:"snmp_oid"`
-		SslExpirationDays *int `json:"ssl_expiration_days"`
-		ValueThreshold *int `json:"value_threshold"`
+		GroupID           *int                   `json:"group_id"`
+		Name              string                 `json:"name"`
+		Type              string                 `json:"type"`
+		Target            string                 `json:"target"`
+		Port              *int                   `json:"port"`
+		IntervalSeconds   int                    `json:"interval_seconds"`
+		Retries           int                    `json:"retries"`
+		SnmpCommunity     *string                `json:"snmp_community"`
+		SnmpOID           *string                `json:"snmp_oid"`
+		SnmpVersion       *string                `json:"snmp_version"`
+		SnmpUser          *string                `json:"snmp_user"`
+		SnmpSecLevel      *string                `json:"snmp_sec_level"`
+		SnmpAuthProto     *string                `json:"snmp_auth_proto"`
+		SnmpAuthPass      *string                `json:"snmp_auth_pass"`
+		SnmpPrivProto     *string                `json:"snmp_priv_proto"`
+		SnmpPrivPass      *string                `json:"snmp_priv_pass"`
+		SnmpContext       *string                `json:"snmp_context"`
+		SnmpOIDs          []models.SnmpOIDMetric `json:"snmp_oids"`
+		SslExpirationDays *int                   `json:"ssl_expiration_days"`
+		ValueThreshold    *int                   `json:"value_threshold"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "invalid body"})
@@ -273,18 +283,27 @@ func (h *Handlers) CreateMonitor(c *fiber.Ctx) error {
 	}
 
 	m := models.Monitor{
-		GroupID:         body.GroupID,
-		Name:            body.Name,
-		Type:            strings.ToUpper(body.Type),
-		Target:          body.Target,
-		Port:            body.Port,
-		IntervalSeconds: body.IntervalSeconds,
-		TimeoutSeconds:  10,
-		Retries:         body.Retries,
-		SnmpCommunity:   body.SnmpCommunity,
-		SnmpOID:         body.SnmpOID,
+		GroupID:           body.GroupID,
+		Name:              body.Name,
+		Type:              strings.ToUpper(body.Type),
+		Target:            body.Target,
+		Port:              body.Port,
+		IntervalSeconds:   body.IntervalSeconds,
+		TimeoutSeconds:    10,
+		Retries:           body.Retries,
+		SnmpCommunity:     body.SnmpCommunity,
+		SnmpOID:           body.SnmpOID,
+		SnmpVersion:       body.SnmpVersion,
+		SnmpUser:          body.SnmpUser,
+		SnmpSecLevel:      body.SnmpSecLevel,
+		SnmpAuthProto:     body.SnmpAuthProto,
+		SnmpAuthPass:      body.SnmpAuthPass,
+		SnmpPrivProto:     body.SnmpPrivProto,
+		SnmpPrivPass:      body.SnmpPrivPass,
+		SnmpContext:       body.SnmpContext,
+		SnmpOIDs:          body.SnmpOIDs,
 		SslExpirationDays: body.SslExpirationDays,
-		ValueThreshold: body.ValueThreshold,
+		ValueThreshold:    body.ValueThreshold,
 	}
 
 	created, err := h.db.CreateMonitor(c.Context(), m)
@@ -302,16 +321,25 @@ func (h *Handlers) CreateMonitor(c *fiber.Ctx) error {
 func (h *Handlers) UpdateMonitor(c *fiber.Ctx) error {
 	id, _ := strconv.Atoi(c.Params("id"))
 	var body struct {
-		Name            string `json:"name"`
-		Type            string `json:"type"`
-		Target          string `json:"target"`
-		Port            *int   `json:"port"`
-		IntervalSeconds int    `json:"interval_seconds"`
-		Retries         int    `json:"retries"`
-		SnmpCommunity   *string `json:"snmp_community"`
-		SnmpOID         *string `json:"snmp_oid"`
-		SslExpirationDays *int `json:"ssl_expiration_days"`
-		ValueThreshold *int `json:"value_threshold"`
+		Name              string                 `json:"name"`
+		Type              string                 `json:"type"`
+		Target            string                 `json:"target"`
+		Port              *int                   `json:"port"`
+		IntervalSeconds   int                    `json:"interval_seconds"`
+		Retries           int                    `json:"retries"`
+		SnmpCommunity     *string                `json:"snmp_community"`
+		SnmpOID           *string                `json:"snmp_oid"`
+		SnmpVersion       *string                `json:"snmp_version"`
+		SnmpUser          *string                `json:"snmp_user"`
+		SnmpSecLevel      *string                `json:"snmp_sec_level"`
+		SnmpAuthProto     *string                `json:"snmp_auth_proto"`
+		SnmpAuthPass      *string                `json:"snmp_auth_pass"`
+		SnmpPrivProto     *string                `json:"snmp_priv_proto"`
+		SnmpPrivPass      *string                `json:"snmp_priv_pass"`
+		SnmpContext       *string                `json:"snmp_context"`
+		SnmpOIDs          []models.SnmpOIDMetric `json:"snmp_oids"`
+		SslExpirationDays *int                   `json:"ssl_expiration_days"`
+		ValueThreshold    *int                   `json:"value_threshold"`
 	}
 	c.BodyParser(&body)
 	body.Target = strings.TrimSpace(body.Target)
@@ -320,7 +348,13 @@ func (h *Handlers) UpdateMonitor(c *fiber.Ctx) error {
 		Name: body.Name, Type: strings.ToUpper(body.Type),
 		Target: body.Target, Port: body.Port,
 		IntervalSeconds: body.IntervalSeconds, Retries: body.Retries,
-		SnmpCommunity: body.SnmpCommunity, SnmpOID: body.SnmpOID, SslExpirationDays: body.SslExpirationDays,
+		SnmpCommunity: body.SnmpCommunity, SnmpOID: body.SnmpOID,
+		SnmpVersion: body.SnmpVersion, SnmpUser: body.SnmpUser,
+		SnmpSecLevel: body.SnmpSecLevel, SnmpAuthProto: body.SnmpAuthProto,
+		SnmpAuthPass: body.SnmpAuthPass, SnmpPrivProto: body.SnmpPrivProto,
+		SnmpPrivPass: body.SnmpPrivPass, SnmpContext: body.SnmpContext,
+		SnmpOIDs: body.SnmpOIDs,
+		SslExpirationDays: body.SslExpirationDays,
 		ValueThreshold: body.ValueThreshold,
 	}); err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
@@ -523,13 +557,22 @@ func (h *Handlers) ToggleGroupMaintenance(c *fiber.Ctx) error {
 // TestMonitor handles POST /api/monitors/test (runs an on-demand connectivity check without persisting)
 func (h *Handlers) TestMonitor(c *fiber.Ctx) error {
 	var body struct {
-		Type              string  `json:"type"`
-		Target            string  `json:"target"`
-		Port              *int    `json:"port"`
-		SnmpCommunity     *string `json:"snmp_community"`
-		SnmpOID           *string `json:"snmp_oid"`
-		SslExpirationDays *int    `json:"ssl_expiration_days"`
-		ValueThreshold    *int    `json:"value_threshold"`
+		Type              string                 `json:"type"`
+		Target            string                 `json:"target"`
+		Port              *int                   `json:"port"`
+		SnmpCommunity     *string                `json:"snmp_community"`
+		SnmpOID           *string                `json:"snmp_oid"`
+		SnmpVersion       *string                `json:"snmp_version"`
+		SnmpUser          *string                `json:"snmp_user"`
+		SnmpSecLevel      *string                `json:"snmp_sec_level"`
+		SnmpAuthProto     *string                `json:"snmp_auth_proto"`
+		SnmpAuthPass      *string                `json:"snmp_auth_pass"`
+		SnmpPrivProto     *string                `json:"snmp_priv_proto"`
+		SnmpPrivPass      *string                `json:"snmp_priv_pass"`
+		SnmpContext       *string                `json:"snmp_context"`
+		SnmpOIDs          []models.SnmpOIDMetric `json:"snmp_oids"`
+		SslExpirationDays *int                   `json:"ssl_expiration_days"`
+		ValueThreshold    *int                   `json:"value_threshold"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "invalid body"})
@@ -547,12 +590,21 @@ func (h *Handlers) TestMonitor(c *fiber.Ctx) error {
 		TimeoutSeconds:    5,
 		SnmpCommunity:     body.SnmpCommunity,
 		SnmpOID:           body.SnmpOID,
+		SnmpVersion:       body.SnmpVersion,
+		SnmpUser:          body.SnmpUser,
+		SnmpSecLevel:      body.SnmpSecLevel,
+		SnmpAuthProto:     body.SnmpAuthProto,
+		SnmpAuthPass:      body.SnmpAuthPass,
+		SnmpPrivProto:     body.SnmpPrivProto,
+		SnmpPrivPass:      body.SnmpPrivPass,
+		SnmpContext:       body.SnmpContext,
+		SnmpOIDs:          body.SnmpOIDs,
 		SslExpirationDays: body.SslExpirationDays,
 		ValueThreshold:    body.ValueThreshold,
 	}
 
 	res := monitor.RunCheck(c.Context(), temp)
-	if temp.ValueThreshold != nil && *temp.ValueThreshold > 0 && res.MetricValue != nil {
+	if temp.ValueThreshold != nil && *temp.ValueThreshold > 0 && res.MetricValue != nil && len(temp.SnmpOIDs) == 0 {
 		if *res.MetricValue >= float64(*temp.ValueThreshold) {
 			res.Status = models.StatusDEGRADED
 			res.ErrorMsg = fmt.Sprintf("Valor %.2f > Límite %d", *res.MetricValue, *temp.ValueThreshold)
@@ -564,6 +616,7 @@ func (h *Handlers) TestMonitor(c *fiber.Ctx) error {
 		"latency_ms":   res.LatencyMs,
 		"error_msg":    res.ErrorMsg,
 		"metric_value": res.MetricValue,
+		"metrics":      res.Metrics,
 	})
 }
 

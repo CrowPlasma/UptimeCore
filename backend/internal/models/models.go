@@ -34,18 +34,35 @@ type MonitorGroup struct {
 	OverallStatus MonitorStatus `json:"overall_status"`
 }
 
+// SnmpOIDMetric defines a single OID metric to poll on an SNMP monitor.
+type SnmpOIDMetric struct {
+	OID       string `json:"oid"`
+	Label     string `json:"label"`
+	Unit      string `json:"unit,omitempty"`
+	Threshold *int   `json:"threshold,omitempty"`
+}
+
 // Monitor is a single endpoint being actively monitored.
 type Monitor struct {
 	ID              int           `json:"id"`
 	GroupID         *int          `json:"group_id"`
 	Name            string        `json:"name"`
-	Type            string        `json:"type"` // HTTP, HTTPS, PING, TCP, TCP_PING
+	Type            string        `json:"type"` // HTTP, HTTPS, PING, TCP, TCP_PING, SNMP, SSL
 	Target          string        `json:"target"`
 	Port            *int          `json:"port"`
 	IntervalSeconds int           `json:"interval_seconds"`
 	TimeoutSeconds  int           `json:"timeout_seconds"`
 	Retries         int           `json:"retries"`
 	SnmpCommunity   *string       `json:"snmp_community"`
+	SnmpVersion     *string       `json:"snmp_version,omitempty"`
+	SnmpUser        *string       `json:"snmp_user,omitempty"`
+	SnmpSecLevel    *string       `json:"snmp_sec_level,omitempty"`
+	SnmpAuthProto   *string       `json:"snmp_auth_proto,omitempty"`
+	SnmpAuthPass    *string       `json:"snmp_auth_pass,omitempty"`
+	SnmpPrivProto   *string       `json:"snmp_priv_proto,omitempty"`
+	SnmpPrivPass    *string       `json:"snmp_priv_pass,omitempty"`
+	SnmpContext     *string       `json:"snmp_context,omitempty"`
+	SnmpOIDs        []SnmpOIDMetric `json:"snmp_oids,omitempty"`
 	SslExpirationDays *int        `json:"ssl_expiration_days"`
 	SnmpOID         *string       `json:"snmp_oid"`
 	IsActive        bool          `json:"is_active"`
@@ -59,41 +76,44 @@ type Monitor struct {
 	DiskThreshold   *int          `json:"disk_threshold"`
 	ValueThreshold  *int          `json:"value_threshold"`
 	// Live fields populated from Redis cache
-	CurrentStatus  MonitorStatus `json:"current_status"`
-	CurrentLatency int           `json:"current_latency_ms"`
-	CurrentMsg     string        `json:"current_msg"`
-	CurrentCpu     *float64      `json:"current_cpu"`
-	CurrentRam     *float64      `json:"current_ram"`
-	CurrentDisk    *float64      `json:"current_disk"`
-	CurrentValue   *float64      `json:"current_value"`
-	RecentHistory  []HistoryPoint `json:"live_history,omitempty"`
+	CurrentStatus  MonitorStatus      `json:"current_status"`
+	CurrentLatency int                `json:"current_latency_ms"`
+	CurrentMsg     string             `json:"current_msg"`
+	CurrentCpu     *float64           `json:"current_cpu"`
+	CurrentRam     *float64           `json:"current_ram"`
+	CurrentDisk    *float64           `json:"current_disk"`
+	CurrentValue   *float64           `json:"current_value"`
+	CurrentMetrics map[string]float64 `json:"current_metrics,omitempty"`
+	RecentHistory  []HistoryPoint     `json:"live_history,omitempty"`
 }
 
 // HistoryPoint is a single data point in a monitor's time-series history.
 type HistoryPoint struct {
-	Time       time.Time     `json:"time"`
-	Status     MonitorStatus `json:"status"`
-	LatencyMs  int           `json:"latency_ms"`
-	ErrorMsg   string        `json:"error_msg,omitempty"`
-	MetricCpu  *float64      `json:"metric_cpu,omitempty"`
-	MetricRam  *float64      `json:"metric_ram,omitempty"`
-	MetricDisk *float64      `json:"metric_disk,omitempty"`
-	MetricValue *float64     `json:"metric_value,omitempty"`
+	Time        time.Time          `json:"time"`
+	Status      MonitorStatus      `json:"status"`
+	LatencyMs   int                `json:"latency_ms"`
+	ErrorMsg    string             `json:"error_msg,omitempty"`
+	MetricCpu   *float64           `json:"metric_cpu,omitempty"`
+	MetricRam   *float64           `json:"metric_ram,omitempty"`
+	MetricDisk  *float64           `json:"metric_disk,omitempty"`
+	MetricValue *float64           `json:"metric_value,omitempty"`
+	Metrics     map[string]float64 `json:"metrics,omitempty"`
 }
 
 // CheckResult is the output of a single check execution.
 type CheckResult struct {
-	MonitorID     int           `json:"monitor_id"`
-	Status        MonitorStatus `json:"status"`
-	LatencyMs     int           `json:"latency_ms"`
-	ErrorMsg      string        `json:"error_msg,omitempty"`
-	CheckedAt     time.Time     `json:"checked_at"`
-	IsActive      *bool         `json:"is_active,omitempty"`
-	IsMaintenance *bool         `json:"is_maintenance,omitempty"`
-	MetricCpu     *float64      `json:"metric_cpu,omitempty"`
-	MetricRam     *float64      `json:"metric_ram,omitempty"`
-	MetricDisk    *float64      `json:"metric_disk,omitempty"`
-	MetricValue   *float64      `json:"metric_value,omitempty"`
+	MonitorID     int                `json:"monitor_id"`
+	Status        MonitorStatus      `json:"status"`
+	LatencyMs     int                `json:"latency_ms"`
+	ErrorMsg      string             `json:"error_msg,omitempty"`
+	CheckedAt     time.Time          `json:"checked_at"`
+	IsActive      *bool              `json:"is_active,omitempty"`
+	IsMaintenance *bool              `json:"is_maintenance,omitempty"`
+	MetricCpu     *float64           `json:"metric_cpu,omitempty"`
+	MetricRam     *float64           `json:"metric_ram,omitempty"`
+	MetricDisk    *float64           `json:"metric_disk,omitempty"`
+	MetricValue   *float64           `json:"metric_value,omitempty"`
+	Metrics       map[string]float64 `json:"metrics,omitempty"`
 }
 
 // IncidentEvent represents a state transition or outage window for the Incident Log.

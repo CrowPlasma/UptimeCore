@@ -56,6 +56,7 @@ It pairs a sub-second asynchronous probing engine in **Go (Fiber + Goroutines)**
 - **ICMP Ping**: Native raw socket kernel-level pings (`NET_RAW`) with precise millisecond latency and packet drop detection.
 - **TCP / TCP_PING**: Socket handshake validation and port availability for services that block ICMP (e.g., firewalls, proprietary ports).
 - **HTTP / HTTPS**: Full response validation, HTTP status code checks (2xx, 3xx, 4xx, 5xx), redirect following, and connection timing.
+- **SNMP v2c & v3 (USM) Multi-OID Telemetry**: Poll multiple OIDs in a single monitor with `noAuthNoPriv`, `authNoPriv`, and `authPriv` (`MD5`/`SHA`/`SHA256`/`SHA512` + `DES`/`AES`/`AES192`/`AES256`), per-OID thresholds, 1-click **FortiGate (`FORTINET-FORTIGATE-MIB`)** presets, and interactive multi-series real-value charts.
 - **SSL / TLS Certificate Monitoring**: Proactive certificate expiration alerts, issuer identification, and days remaining warnings.
   <img width="1920" height="911" alt="image" src="https://github.com/user-attachments/assets/dea91b0a-4353-4462-a5f8-362a0707456f" />
 
@@ -227,6 +228,7 @@ Combina un motor de sondeo asíncrono en **Go (Fiber + Goroutines)** de alto ren
 - **ICMP Ping**: Pings directos al kernel mediante sockets crudos (`NET_RAW`) con medición precisa de milisegundos y pérdida de paquetes.
 - **TCP / TCP_PING**: Comprobación del handshake de socket TCP para servicios que bloquean ICMP (firewalls, puertos de bases de datos, APIs).
 - **HTTP / HTTPS**: Validación de códigos de respuesta (2xx, 3xx, 4xx, 5xx), seguimiento de redirecciones y tiempos de carga.
+- **Telemetría SNMP v2c y v3 (USM) Multi-OID**: Consulta múltiples OIDs en un solo monitor con niveles `noAuthNoPriv`, `authNoPriv` y `authPriv` (`MD5`/`SHA`/`SHA256`/`SHA512` + `DES`/`AES`/`AES192`/`AES256`), umbrales por OID, preset rápido **FortiGate (`FORTINET-FORTIGATE-MIB`)** y gráficas interactivas multi-serie con valores reales.
 - **Monitoreo de Certificados SSL**: Detección anticipada de caducidad de certificados TLS, emisor y días restantes de vigencia.
   <img width="1920" height="911" alt="image" src="https://github.com/user-attachments/assets/e83f4aba-cc55-4de6-be23-68e63deaa6ff" />
 

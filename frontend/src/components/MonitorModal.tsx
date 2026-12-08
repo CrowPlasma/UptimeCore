@@ -4,8 +4,8 @@
  * Maneja la validación inline y el submit al store de Zustand.
  */
 import { useState, useEffect } from 'react'
-import { X, Zap, CheckCircle2, AlertTriangle, XCircle } from 'lucide-react'
-import type { MonitorGroup, Monitor, MonitorType } from '../types'
+import { X, Zap, CheckCircle2, AlertTriangle, XCircle, Plus, Trash2, Shield } from 'lucide-react'
+import type { MonitorGroup, Monitor, MonitorType, SnmpOIDMetric } from '../types'
 import type { MonitorFormData } from '../store/monitorStore'
 import { useMonitorStore } from '../store/monitorStore'
 import { useTranslation } from '../i18n'
@@ -27,13 +27,38 @@ interface TestConnectionResult {
   status: string
   latency_ms: number
   error_msg?: string
-  metric_value?: string
+  metric_value?: number | string
+  metrics?: Record<string, number>
   checked_at?: string
+}
+
+const SNMP_PRESETS: Record<string, { label: string; oids: SnmpOIDMetric[] }> = {
+  fortigate: {
+    label: 'FortiGate (FORTINET-FORTIGATE-MIB)',
+    oids: [
+      { label: 'CPU %', oid: '.1.3.6.1.4.1.12356.101.4.1.3.0', unit: '%', threshold: 90 },
+      { label: 'RAM %', oid: '.1.3.6.1.4.1.12356.101.4.1.4.0', unit: '%', threshold: 90 },
+      { label: 'Sesiones', oid: '.1.3.6.1.4.1.12356.101.4.1.8.0', unit: '', threshold: null },
+    ],
+  },
+  system: {
+    label: 'Estándar / System (MIB-2)',
+    oids: [
+      { label: 'Uptime (ticks)', oid: '.1.3.6.1.2.1.1.3.0', unit: '', threshold: null },
+    ],
+  },
 }
 
 const EMPTY_FORM: MonitorFormData = {
   name: '', type: 'PING', target: '', port: '',
-  interval_seconds: 60, retries: 3, snmp_community: 'public', snmp_oid: '.1.3.6.1.2.1.1.3.0', ssl_expiration_days: 7, value_threshold: 0, tags: '', description: '', group_id: null,
+  interval_seconds: 60, retries: 3,
+  snmp_community: 'public', snmp_oid: '.1.3.6.1.2.1.1.3.0',
+  snmp_version: 'v2c', snmp_user: '', snmp_sec_level: 'authPriv',
+  snmp_auth_proto: 'SHA', snmp_auth_pass: '',
+  snmp_priv_proto: 'AES', snmp_priv_pass: '',
+  snmp_context: '',
+  snmp_oids: [{ label: 'Uptime', oid: '.1.3.6.1.2.1.1.3.0', unit: '', threshold: null }],
+  ssl_expiration_days: 7, value_threshold: 0, tags: '', description: '', group_id: null,
 }
 
 function needsPort(type: MonitorType) { return type === 'TCP' || type === 'TCP_PING' }
@@ -72,6 +97,10 @@ export function MonitorModal({ mode, onClose }: Props) {
       })
     } else if (mode.type === 'edit_monitor') {
       const m = mode.monitor
+      const existingOids: SnmpOIDMetric[] =
+        m.snmp_oids && m.snmp_oids.length > 0
+          ? m.snmp_oids
+          : [{ label: 'Valor', oid: m.snmp_oid ?? '.1.3.6.1.2.1.1.3.0', unit: '', threshold: m.value_threshold ?? null }]
       setForm({
         ...EMPTY_FORM,
         name: m.name,
@@ -82,7 +111,16 @@ export function MonitorModal({ mode, onClose }: Props) {
         retries: m.retries,
         snmp_community: m.snmp_community ?? 'public',
         snmp_oid: m.snmp_oid ?? '.1.3.6.1.2.1.1.3.0',
-          value_threshold: m.value_threshold ?? 0,
+        snmp_version: (m.snmp_version === 'v3' ? 'v3' : 'v2c'),
+        snmp_user: m.snmp_user ?? '',
+        snmp_sec_level: (m.snmp_sec_level as any) || 'authPriv',
+        snmp_auth_proto: m.snmp_auth_proto || 'SHA',
+        snmp_auth_pass: m.snmp_auth_pass ?? '',
+        snmp_priv_proto: m.snmp_priv_proto || 'AES',
+        snmp_priv_pass: m.snmp_priv_pass ?? '',
+        snmp_context: m.snmp_context ?? '',
+        snmp_oids: existingOids,
+        value_threshold: m.value_threshold ?? 0,
         ssl_expiration_days: m.ssl_expiration_days ?? 7,
       })
     } else if (mode.type === 'new_monitor') {
@@ -130,7 +168,16 @@ export function MonitorModal({ mode, onClose }: Props) {
           target: form.target.trim(),
           port: form.port ? parseInt(String(form.port)) : null,
           snmp_community: form.snmp_community || 'public',
-          snmp_oid: form.snmp_oid || '.1.3.6.1.2.1.1.3.0',
+          snmp_oid: form.snmp_oids?.[0]?.oid || form.snmp_oid || '.1.3.6.1.2.1.1.3.0',
+          snmp_version: form.snmp_version || 'v2c',
+          snmp_user: form.snmp_user || '',
+          snmp_sec_level: form.snmp_sec_level || 'authPriv',
+          snmp_auth_proto: form.snmp_auth_proto || 'SHA',
+          snmp_auth_pass: form.snmp_auth_pass || '',
+          snmp_priv_proto: form.snmp_priv_proto || 'AES',
+          snmp_priv_pass: form.snmp_priv_pass || '',
+          snmp_context: form.snmp_context || '',
+          snmp_oids: (form.snmp_oids || []).filter(o => o.oid.trim() !== ''),
           ssl_expiration_days: form.ssl_expiration_days || 7,
           value_threshold: form.value_threshold || 0,
         }),
@@ -347,36 +394,282 @@ export function MonitorModal({ mode, onClose }: Props) {
             </Field>
           )}
 
-          {/* Campos de SNMP */}
+          {/* Campos de SNMP (v2c / v3 + Multi-OID) */}
           {!isGroup && form.type === 'SNMP' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-              <Field label={isEn ? 'SNMP Community' : 'Comunidad SNMP'}>
-                <input
-                  type="text"
-                  value={form.snmp_community || ''}
-                  onChange={e => set('snmp_community', e.target.value)}
-                  placeholder="ej. public"
-                  style={inputStyle(false)}
-                />
-              </Field>
-              <Field label={isEn ? 'OID to query' : 'OID a consultar'}>
-                <input
-                  type="text"
-                  value={form.snmp_oid || ''}
-                  onChange={e => set('snmp_oid', e.target.value)}
-                  placeholder="ej. .1.3.6.1.2.1.1.3.0"
-                  style={inputStyle(false)}
-                />
-              </Field>
-              <Field label={isEn ? 'Alert Threshold (Optional)' : 'Umbral de Alerta (Opcional)'}>
-                <input
-                  type="number"
-                  value={form.value_threshold || ''}
-                  onChange={e => set('value_threshold', parseInt(e.target.value) || 0)}
-                  placeholder={isEn ? 'e.g. 90' : 'Ej. 90'}
-                  style={inputStyle(false)}
-                />
-              </Field>
+            <div style={{
+              display: 'flex', flexDirection: 'column', gap: 14,
+              padding: 14, borderRadius: 10,
+              background: 'var(--color-bg-primary)',
+              border: '1px solid var(--color-border)',
+            }}>
+              {/* Versión SNMP y Puerto */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 120px', gap: 12 }}>
+                <Field label={isEn ? 'SNMP Protocol Version' : 'Versión de Protocolo SNMP'}>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {(['v2c', 'v3'] as const).map(ver => {
+                      const active = (form.snmp_version || 'v2c') === ver
+                      return (
+                        <button
+                          key={ver}
+                          type="button"
+                          onClick={() => set('snmp_version', ver)}
+                          style={{
+                            flex: 1, height: 36, borderRadius: 8, fontSize: 12.5, fontWeight: 700,
+                            cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                            background: active ? 'var(--color-accent)' : 'var(--color-bg-card)',
+                            color: active ? '#fff' : 'var(--color-text-secondary)',
+                            border: `1px solid ${active ? 'var(--color-accent)' : 'var(--color-border)'}`,
+                          }}
+                        >
+                          {ver === 'v3' && <Shield size={13} />}
+                          {ver === 'v2c' ? 'SNMP v2c' : 'SNMP v3 (USM)'}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </Field>
+                <Field label={isEn ? 'UDP Port' : 'Puerto UDP'}>
+                  <input
+                    type="number"
+                    value={form.port || ''}
+                    onChange={e => set('port', e.target.value)}
+                    placeholder="161"
+                    style={inputStyle(false)}
+                  />
+                </Field>
+              </div>
+
+              {/* Credenciales v2c */}
+              {(form.snmp_version || 'v2c') === 'v2c' ? (
+                <Field label={isEn ? 'SNMP Community String' : 'Comunidad SNMP (Community)'}>
+                  <input
+                    type="text"
+                    value={form.snmp_community || ''}
+                    onChange={e => set('snmp_community', e.target.value)}
+                    placeholder="ej. public"
+                    style={inputStyle(false)}
+                  />
+                </Field>
+              ) : (
+                /* Credenciales SNMP v3 (USM) */
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <Field label={isEn ? 'Security Username' : 'Usuario SNMPv3'}>
+                      <input
+                        type="text"
+                        value={form.snmp_user || ''}
+                        onChange={e => set('snmp_user', e.target.value)}
+                        placeholder={isEn ? 'e.g. snmp_monitor' : 'Ej. snmp_monitor'}
+                        style={inputStyle(false)}
+                      />
+                    </Field>
+                    <Field label={isEn ? 'Security Level' : 'Nivel de Seguridad'}>
+                      <select
+                        value={form.snmp_sec_level || 'authPriv'}
+                        onChange={e => set('snmp_sec_level', e.target.value)}
+                        style={inputStyle(false)}
+                      >
+                        <option value="authPriv">authPriv (Auth + Cifrado)</option>
+                        <option value="authNoPriv">authNoPriv (Solo Auth)</option>
+                        <option value="noAuthNoPriv">noAuthNoPriv (Solo Usuario)</option>
+                      </select>
+                    </Field>
+                  </div>
+
+                  {(form.snmp_sec_level || 'authPriv') !== 'noAuthNoPriv' && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: 10 }}>
+                      <Field label={isEn ? 'Auth Protocol' : 'Protocolo Auth'}>
+                        <select
+                          value={form.snmp_auth_proto || 'SHA'}
+                          onChange={e => set('snmp_auth_proto', e.target.value)}
+                          style={inputStyle(false)}
+                        >
+                          <option value="SHA">SHA</option>
+                          <option value="SHA256">SHA-256</option>
+                          <option value="SHA512">SHA-512</option>
+                          <option value="MD5">MD5</option>
+                        </select>
+                      </Field>
+                      <Field label={isEn ? 'Auth Password' : 'Contraseña Auth'}>
+                        <input
+                          type="password"
+                          value={form.snmp_auth_pass || ''}
+                          onChange={e => set('snmp_auth_pass', e.target.value)}
+                          placeholder="••••••••"
+                          style={inputStyle(false)}
+                        />
+                      </Field>
+                    </div>
+                  )}
+
+                  {(form.snmp_sec_level || 'authPriv') === 'authPriv' && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: 10 }}>
+                      <Field label={isEn ? 'Priv Protocol' : 'Protocolo Priv'}>
+                        <select
+                          value={form.snmp_priv_proto || 'AES'}
+                          onChange={e => set('snmp_priv_proto', e.target.value)}
+                          style={inputStyle(false)}
+                        >
+                          <option value="AES">AES-128</option>
+                          <option value="AES192">AES-192</option>
+                          <option value="AES256">AES-256</option>
+                          <option value="DES">DES</option>
+                        </select>
+                      </Field>
+                      <Field label={isEn ? 'Priv Password' : 'Contraseña Priv'}>
+                        <input
+                          type="password"
+                          value={form.snmp_priv_pass || ''}
+                          onChange={e => set('snmp_priv_pass', e.target.value)}
+                          placeholder="••••••••"
+                          style={inputStyle(false)}
+                        />
+                      </Field>
+                    </div>
+                  )}
+
+                  <Field label={isEn ? 'Context Name (Optional)' : 'Context Name (Opcional)'}>
+                    <input
+                      type="text"
+                      value={form.snmp_context || ''}
+                      onChange={e => set('snmp_context', e.target.value)}
+                      placeholder={isEn ? 'Leave empty if not required' : 'Dejar vacío si no aplica'}
+                      style={inputStyle(false)}
+                    />
+                  </Field>
+                </div>
+              )}
+
+              {/* Lista Multi-OID con presets rápidos */}
+              <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 6 }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                    {isEn ? 'OID Metrics to Poll & Graph' : 'Métricas OID a Consultar y Graficar'}
+                  </span>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForm(f => ({
+                          ...f,
+                          snmp_oids: SNMP_PRESETS.fortigate.oids.map(o => ({ ...o })),
+                          snmp_oid: SNMP_PRESETS.fortigate.oids[0].oid,
+                        }))
+                        setTestResult(null)
+                      }}
+                      style={{
+                        fontSize: 10.5, fontWeight: 700, padding: '3px 8px', borderRadius: 6,
+                        background: 'rgba(239, 68, 68, 0.12)', color: '#f87171',
+                        border: '1px solid rgba(239, 68, 68, 0.3)', cursor: 'pointer',
+                      }}
+                    >
+                      + Preset FortiGate
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForm(f => ({
+                          ...f,
+                          snmp_oids: [...(f.snmp_oids || []), { label: '', oid: '', unit: '', threshold: null }],
+                        }))
+                        setTestResult(null)
+                      }}
+                      style={{
+                        fontSize: 10.5, fontWeight: 700, padding: '3px 8px', borderRadius: 6,
+                        background: 'rgba(99, 102, 241, 0.14)', color: 'var(--color-accent)',
+                        border: '1px solid rgba(99, 102, 241, 0.35)', cursor: 'pointer',
+                        display: 'inline-flex', alignItems: 'center', gap: 4,
+                      }}
+                    >
+                      <Plus size={12} /> {isEn ? 'Add OID' : 'Agregar OID'}
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {(form.snmp_oids || []).map((item, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: '110px 1fr 56px 70px 28px',
+                        gap: 6,
+                        alignItems: 'center',
+                      }}
+                    >
+                      <input
+                        type="text"
+                        value={item.label}
+                        onChange={e => {
+                          const next = [...(form.snmp_oids || [])]
+                          next[idx] = { ...next[idx], label: e.target.value }
+                          setForm(f => ({ ...f, snmp_oids: next }))
+                        }}
+                        placeholder={isEn ? 'Label (CPU)' : 'Etiqueta'}
+                        style={{ ...inputStyle(false), height: 34, fontSize: 12, padding: '0 8px' }}
+                      />
+                      <input
+                        type="text"
+                        value={item.oid}
+                        onChange={e => {
+                          const next = [...(form.snmp_oids || [])]
+                          next[idx] = { ...next[idx], oid: e.target.value }
+                          setForm(f => ({
+                            ...f,
+                            snmp_oids: next,
+                            snmp_oid: idx === 0 ? e.target.value : f.snmp_oid,
+                          }))
+                        }}
+                        placeholder=".1.3.6.1.4.1.12356..."
+                        style={{ ...inputStyle(false), height: 34, fontSize: 11.5, padding: '0 8px', fontFamily: "'JetBrains Mono', monospace" }}
+                      />
+                      <input
+                        type="text"
+                        value={item.unit || ''}
+                        onChange={e => {
+                          const next = [...(form.snmp_oids || [])]
+                          next[idx] = { ...next[idx], unit: e.target.value }
+                          setForm(f => ({ ...f, snmp_oids: next }))
+                        }}
+                        placeholder="%"
+                        title={isEn ? 'Unit (e.g. %, MB, °C)' : 'Unidad (ej. %, MB, °C)'}
+                        style={{ ...inputStyle(false), height: 34, fontSize: 12, padding: '0 6px', textAlign: 'center' }}
+                      />
+                      <input
+                        type="number"
+                        value={item.threshold ?? ''}
+                        onChange={e => {
+                          const next = [...(form.snmp_oids || [])]
+                          const val = parseInt(e.target.value)
+                          next[idx] = { ...next[idx], threshold: isNaN(val) || val <= 0 ? null : val }
+                          setForm(f => ({ ...f, snmp_oids: next }))
+                        }}
+                        placeholder={isEn ? 'Max' : 'Umbral'}
+                        title={isEn ? 'Alert threshold (optional)' : 'Umbral de alerta (opcional)'}
+                        style={{ ...inputStyle(false), height: 34, fontSize: 11.5, padding: '0 6px' }}
+                      />
+                      <button
+                        type="button"
+                        disabled={(form.snmp_oids || []).length <= 1}
+                        onClick={() => {
+                          const next = (form.snmp_oids || []).filter((_, i) => i !== idx)
+                          setForm(f => ({ ...f, snmp_oids: next }))
+                        }}
+                        title={isEn ? 'Remove OID' : 'Quitar OID'}
+                        style={{
+                          width: 28, height: 34, borderRadius: 6, border: '1px solid var(--color-border)',
+                          background: 'var(--color-bg-card)', color: '#ef4444',
+                          cursor: (form.snmp_oids || []).length <= 1 ? 'not-allowed' : 'pointer',
+                          opacity: (form.snmp_oids || []).length <= 1 ? 0.35 : 1,
+                          display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        }}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
 
@@ -450,11 +743,28 @@ export function MonitorModal({ mode, onClose }: Props) {
                   {testResult.latency_ms} ms
                 </span>
               </div>
-              {testResult.metric_value && (
+              {testResult.metrics && Object.keys(testResult.metrics).length > 0 ? (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
+                  {Object.entries(testResult.metrics).map(([k, v]) => (
+                    <span
+                      key={k}
+                      style={{
+                        fontSize: 11.5, fontFamily: "'JetBrains Mono', monospace",
+                        padding: '2px 8px', borderRadius: 6,
+                        background: 'var(--color-bg-primary)', border: '1px solid var(--color-border)',
+                        color: 'var(--color-text-primary)',
+                      }}
+                    >
+                      <span style={{ color: 'var(--color-text-muted)' }}>{k}: </span>
+                      <strong>{Number.isInteger(v) ? v.toLocaleString() : v.toFixed(2)}</strong>
+                    </span>
+                  ))}
+                </div>
+              ) : testResult.metric_value !== undefined && testResult.metric_value !== null && testResult.metric_value !== '' ? (
                 <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', fontFamily: "'JetBrains Mono', monospace" }}>
                   {isEn ? '📊 Value obtained: ' : '📊 Valor obtenido: '}<strong>{testResult.metric_value}</strong>
                 </div>
-              )}
+              ) : null}
               {testResult.error_msg && (
                 <div style={{ fontSize: 12, color: testResult.status === 'DEGRADED' ? '#d97706' : '#ef4444', fontFamily: "'JetBrains Mono', monospace", wordBreak: 'break-all' }}>
                   {isEn ? '⚠️ Detail: ' : '⚠️ Detalle: '}{testResult.error_msg}

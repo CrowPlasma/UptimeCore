@@ -17,6 +17,14 @@ export interface Tag {
   color: string
 }
 
+/** Definición de una métrica OID individual dentro de un monitor SNMP */
+export interface SnmpOIDMetric {
+  oid: string
+  label: string
+  unit?: string
+  threshold?: number | null
+}
+
 /** Un endpoint individual (la IP o URL real que se monitorea) */
 export interface Monitor {
   id: number
@@ -30,6 +38,15 @@ export interface Monitor {
   retries: number
   snmp_community?: string
   snmp_oid?: string
+  snmp_version?: 'v2c' | 'v3' | string
+  snmp_user?: string
+  snmp_sec_level?: 'noAuthNoPriv' | 'authNoPriv' | 'authPriv' | string
+  snmp_auth_proto?: string
+  snmp_auth_pass?: string
+  snmp_priv_proto?: string
+  snmp_priv_pass?: string
+  snmp_context?: string
+  snmp_oids?: SnmpOIDMetric[]
   value_threshold?: number
   ssl_expiration_days?: number
   is_active: boolean
@@ -44,6 +61,7 @@ export interface Monitor {
   current_ram?: number | null
   current_disk?: number | null
   current_value?: number | null
+  current_metrics?: Record<string, number>
   live_history?: HistoryPoint[]
 }
 
@@ -69,12 +87,11 @@ export interface HistoryPoint {
   metric_ram?: number
   metric_disk?: number
   metric_value?: number
+  metrics?: Record<string, number>
 }
 
 /** Rangos de tiempo disponibles para la gráfica */
 export type TimeRange = 'recent' | '3h' | '6h' | '24h' | '1w' | '30d'
-
-
 
 export type UserRole = 'admin' | 'helpdesk' | 'viewer'
 

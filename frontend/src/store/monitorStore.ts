@@ -63,6 +63,15 @@ export interface MonitorFormData {
   retries: number
   snmp_community?: string
   snmp_oid?: string
+  snmp_version?: 'v2c' | 'v3'
+  snmp_user?: string
+  snmp_sec_level?: 'noAuthNoPriv' | 'authNoPriv' | 'authPriv'
+  snmp_auth_proto?: string
+  snmp_auth_pass?: string
+  snmp_priv_proto?: string
+  snmp_priv_pass?: string
+  snmp_context?: string
+  snmp_oids?: { oid: string; label: string; unit?: string; threshold?: number | null }[]
   value_threshold?: number
   current_value?: number
   ssl_expiration_days?: number
@@ -89,6 +98,7 @@ export interface CheckResultEvent {
   metric_ram?: number | null
   metric_disk?: number | null
   metric_value?: number | null
+  metrics?: Record<string, number> | null
 }
 
 interface MonitorStore {
@@ -432,6 +442,7 @@ export const useMonitorStore = create<MonitorStore>((set, get) => ({
             const newRam = ev.metric_ram !== undefined ? ev.metric_ram : m.current_ram
             const newDisk = ev.metric_disk !== undefined ? ev.metric_disk : m.current_disk
             const newValue = ev.metric_value !== undefined ? ev.metric_value : m.current_value
+            const newMetrics = ev.metrics !== undefined ? (ev.metrics ?? undefined) : m.current_metrics
 
             // Tarjetas de notificación + sonido (o limpieza si pasa a pausa/mantenimiento)
             notifyStatusTransition(m, g.name, oldStatus, newStatus, newLatency, newError)
@@ -448,6 +459,7 @@ export const useMonitorStore = create<MonitorStore>((set, get) => ({
                 metric_ram: newRam ?? undefined,
                 metric_disk: newDisk ?? undefined,
                 metric_value: newValue ?? undefined,
+                metrics: newMetrics,
               }]
               if (newHistory.length > 60) newHistory.shift()
             }
@@ -470,6 +482,7 @@ export const useMonitorStore = create<MonitorStore>((set, get) => ({
               current_ram: newRam,
               current_disk: newDisk,
               current_value: newValue,
+              current_metrics: newMetrics,
               live_history: newHistory
             }
           }
@@ -632,6 +645,15 @@ export const useMonitorStore = create<MonitorStore>((set, get) => ({
           retries: data.retries,
           snmp_community: data.snmp_community,
           snmp_oid: data.snmp_oid,
+          snmp_version: data.snmp_version || 'v2c',
+          snmp_user: data.snmp_user || '',
+          snmp_sec_level: data.snmp_sec_level || 'authPriv',
+          snmp_auth_proto: data.snmp_auth_proto || 'SHA',
+          snmp_auth_pass: data.snmp_auth_pass || '',
+          snmp_priv_proto: data.snmp_priv_proto || 'AES',
+          snmp_priv_pass: data.snmp_priv_pass || '',
+          snmp_context: data.snmp_context || '',
+          snmp_oids: data.snmp_oids || [],
           value_threshold: data.value_threshold,
           ssl_expiration_days: data.ssl_expiration_days,
         }),
@@ -653,6 +675,15 @@ export const useMonitorStore = create<MonitorStore>((set, get) => ({
           retries: data.retries,
           snmp_community: data.snmp_community,
           snmp_oid: data.snmp_oid,
+          snmp_version: data.snmp_version || 'v2c',
+          snmp_user: data.snmp_user || '',
+          snmp_sec_level: data.snmp_sec_level || 'authPriv',
+          snmp_auth_proto: data.snmp_auth_proto || 'SHA',
+          snmp_auth_pass: data.snmp_auth_pass || '',
+          snmp_priv_proto: data.snmp_priv_proto || 'AES',
+          snmp_priv_pass: data.snmp_priv_pass || '',
+          snmp_context: data.snmp_context || '',
+          snmp_oids: data.snmp_oids || [],
           value_threshold: data.value_threshold,
           ssl_expiration_days: data.ssl_expiration_days,
         }),
